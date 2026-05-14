@@ -1,0 +1,384 @@
+\documentclass[12pt,a4paper]{article}
+
+% ── Packages ──────────────────────────────────────────────────────────────────
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{mathtools}
+\usepackage{bm}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tcolorbox}
+\usepackage{microtype}
+\usepackage{parskip}
+\usepackage{float}
+\hypersetup{colorlinks=true, linkcolor=blue, urlcolor=blue, citecolor=blue}
+
+\lstset{
+  language=Python,
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue},
+  commentstyle=\color{gray},
+  showstringspaces=false,
+  breaklines=true,
+  frame=single,
+  backgroundcolor=\color{gray!8}
+}
+
+\tcbuselibrary{skins, breakable}
+\newtcolorbox{answerbox}[1][]{
+  enhanced, breakable,
+  colback=blue!4, colframe=blue!40!black,
+  title={#1}, fonttitle=\bfseries\small,
+  left=6pt, right=6pt, top=4pt, bottom=4pt
+}
+
+\title{%
+  \textbf{CS772 — Assignment 2}\\[4pt]
+  \Large By : Sahil Pandey (230894)\\[2pt]
+}
+\date{}
+\begin{document}
+% ── Title ────────────────────────────────────────────────────────────────────
+
+\maketitle
+\begin{tcolorbox}[colback=gray!5, colframe=black!60, arc=3pt, boxrule=0.6pt]
+
+\small
+
+\textbf{Experimental Setup:}\\
+
+Batch Size = 128 \quad   \quad Learning Rate = $10^{-3}$ \quad   \quad Epochs = 50 \quad   \quad $Z_{\mathrm{dim}} = 10$
+
+\end{tcolorbox}
+% ═══════════════════════════════════════════════════════════════════════════════
+\section{Part 1 — Theory}
+% ═══════════════════════════════════════════════════════════════════════════════
+
+\subsection{Q1.1 — Reconstruction Loss (10 pts)}
+
+\subsubsection*{(1) Gaussian decoder $\Rightarrow$ MSE}
+
+Given that the decoder defines a Gaussian likelihood with fixed variance $\sigma^2$:
+\[
+  p_\theta(x \mid z)
+  = \mathcal{N}\!\bigl(f_\theta(z),\,\sigma^2 I\bigr)
+  = \prod_{i=1}^{N} \frac{1}{\sqrt{2\pi\sigma^2}}
+    \exp\!\left(-\frac{\\||x_i - f_\theta(z)_i\\||_2^2}{2\sigma^2}\right).
+\]
+
+Taking the log:
+\[
+  \log p_\theta(x \mid z)
+  = -\frac{N}{2}\log(2\pi\sigma^2)
+    - \frac{1}{2\sigma^2}\sum_{i=1}^{N}\\||x_i - f_\theta(z)_i\\||_2^2.
+\]
+
+\textbf{Maximising} $\log p_\theta(x\mid z)$ over $\theta$ is equivalent to
+\[
+  \min_\theta \sum_{i=1}^{N}\\||x_i - f_\theta(z)_i\\||_2^2,
+\]
+because the first term is a constant w.r.t.\ $\theta$ and the pre-factor
+$\tfrac{1}{2\sigma^2}>0$ does not change the location of the optimum. This is
+exactly the \textbf{Mean Squared Error} (up to dividing by $N$).
+
+\subsubsection*{(2) Quality implication of a deterministic decoder}
+
+When only the mean $f_\theta(z)$ is predicted and the variance is implicitly
+set to a fixed constant $\sigma^2$, the model is forced to \emph{average over
+all plausible outputs} compatible with a given latent code.  In practice this
+produces \textbf{blurry reconstructions}, because the optimal prediction under
+squared loss is the conditional mean of the data distribution. Fine details
+that vary across examples (e.g.\ stroke style, exact thickness of digit strokes)
+are averaged away.
+\newpage
+\subsubsection*{(3) Bernoulli decoder and binary cross-entropy}
+If each pixel $x_i\in[0,1]$ is treated as the parameter of an independent
+Bernoulli variable:
+\[
+  p_\theta(x \mid z) = \prod_{i=1}^{D} \hat{x}_i^{x_i}(1-\hat{x}_i)^{1-x_i},
+  \qquad \hat{x}_i = f_\theta(z)_i\in(0,1),
+\]
+then the negative log-likelihood is the \textbf{Binary Cross-Entropy (BCE)}:
+\[
+  -\log p_\theta(x\mid z)
+  = -\sum_{i=1}^{D}\bigl[x_i\log\hat{x}_i + (1-x_i)\log(1-\hat{x}_i)\bigr].
+\]
+
+\noindent\textbf{Why BCE is more principled for MNIST:}
+MNIST pixels are naturally binary (background vs.\ ink), the grey values
+from the raw dataset are close to 0 or 1. Modelling each pixel as a Bernoulli
+random variable with parameter $\hat{x}_i$ directly captures this structure.
+BCE is strictly proper for binary outputs (unlike MSE, which is calibrated for
+real-valued data), we then will have sharper images as compared to the regression optimized VAE because now the pixels can only take binary values.
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Q1.2 — Closed-Form KL Divergence (10 pts)}
+
+\textbf{Claim.} For $q = \mathcal{N}(\mu, \operatorname{diag}(\sigma^2))$
+and $p = \mathcal{N}(0, I)$ in $\mathbb{R}^d$:
+\[
+  D_{\mathrm{KL}}\!\left(q \,\|\, p\right)
+  = -\frac{1}{2}\sum_{j=1}^{d}\!\left(1 + \log\sigma_j^2 - \mu_j^2 - \sigma_j^2\right).
+\]
+
+\begin{proof}
+By definition,
+\[
+  D_{\mathrm{KL}}(q\|p)
+  = \mathbb{E}_q\!\bigl[\log q(z) - \log p(z)\bigr].
+\]
+
+Since both distributions factorise over dimensions, we work dimension-wise.
+For dimension $j$:
+\[
+  \log q_j(z_j) = -\tfrac{1}{2}\log(2\pi\sigma_j^2) - \frac{(z_j-\mu_j)^2}{2\sigma_j^2},
+  \qquad
+  \log p_j(z_j) = -\tfrac{1}{2}\log(2\pi) - \frac{z_j^2}{2}.
+\]
+
+Hence:
+\[
+  \log q_j(z_j) - \log p_j(z_j)
+  = -\tfrac{1}{2}\log\sigma_j^2
+    - \frac{(z_j-\mu_j)^2}{2\sigma_j^2}
+    + \frac{z_j^2}{2}.
+\]
+
+Taking the expectation $\mathbb{E}_{z_j\sim\mathcal{N}(\mu_j,\sigma_j^2)}[\cdot]$
+and using the standard moments
+$\mathbb{E}[z_j]=\mu_j$, $\mathbb{E}[(z_j-\mu_j)^2]=\sigma_j^2$, $\mathbb{E}[z_j^2]=\sigma_j^2+\mu_j^2$:
+
+\[
+  \mathbb{E}_q\!\bigl[\log q_j - \log p_j\bigr]
+  = -\tfrac{1}{2}\log\sigma_j^2
+    - \frac{\sigma_j^2}{2\sigma_j^2}
+    + \frac{\sigma_j^2 + \mu_j^2}{2}
+  = -\tfrac{1}{2}\log\sigma_j^2 - \tfrac{1}{2} + \tfrac{1}{2}\sigma_j^2 + \tfrac{1}{2}\mu_j^2.
+\]
+
+Summing over $j$ and multiplying numerator and denominator by $-1$:
+\[
+  D_{\mathrm{KL}}(q\|p)
+  = \sum_{j=1}^{d}\left(\tfrac{1}{2}\mu_j^2 + \tfrac{1}{2}\sigma_j^2
+    - \tfrac{1}{2}\log\sigma_j^2 - \tfrac{1}{2}\right)
+  = -\frac{1}{2}\sum_{j=1}^{d}\left(1 + \log\sigma_j^2 - \mu_j^2 - \sigma_j^2\right).
+  \qedhere
+\]
+\end{proof}
+\newpage
+% ═══════════════════════════════════════════════════════════════════════════════
+\section{Part 2 — Implementation}
+% ═══════════════════════════════════════════════════════════════════════════════
+
+\subsection{Q2.1 — Reparameterization Trick (5 pts)}
+\subsubsection*{Why the reparameterization trick is necessary}
+
+We need to compute $\nabla_\phi\,\mathbb{E}_{q_\phi(z|x)}[f(z)]$ for the ELBO.
+The expectation depends on $\phi$ \emph{through the distribution}, so we
+cannot simply swap gradient and expectation instead we try to reparameterize the gradient. Then, the expectation can be re-written in terms of other parameter which is independent of $\phi$ and now we can do the swap.
+
+If we write
+$
+  z\sim\mathcal{N}(\mu_\phi(x),\,\sigma^2_\phi(x))
+$
+via \texttt{torch.distributions.Normal(\ldots).sample()}, the sampling
+operation has no gradient with respect to $\mu$ or $\sigma^2$.  Calling \texttt{.backward()} after such a sample produces
+\texttt{None} as gradients for $\phi$.
+
+Therefore, we rewrite the same random variable as a deterministic
+function of a parameter-free noise,
+$
+  z = \mu_\phi(x) + \sigma_\phi(x)\odot\varepsilon,  \varepsilon\sim\mathcal{N}(0,I).
+$
+Now $z$ is a differentiable function of $\mu$ and $\sigma$ (equivalently,
+$\log\sigma^2$), so \texttt{autograd} can backpropagate through $z$ all the
+way into the encoder weights $\phi$.
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Q2.2 — Loss Function (10 pts)}
+
+The VAE ELBO (negated, so we minimise) is
+\[
+  \mathcal{L} = \underbrace{\mathbb{E}_{q_\phi}\!\left[\|x - f_\theta(z)\|^2\right]}_{\text{MSE reconstruction}}
+              + \underbrace{D_{\mathrm{KL}}\!\left(q_\phi(z|x)\,\|\,p(z)\right)}_{\text{closed-form KL}}.
+\]
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Q2.3 — Training Loop (5 pts)}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\textwidth]{vae_losses_Q2_3.png}
+    \label{fig:my_label}
+\end{figure}
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Q2.4 — Monte Carlo KL Approximation (15 pts)}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\textwidth]{MC_vae_losses_Q2_4.png}
+    \label{fig:my_label}
+\end{figure}
+\subsubsection*{(2) Observations from the KL curves}
+Training with $L=1$ produces a little more \textbf{noisy} curve than L=10,L=100, all of them track the baseline within a range of  and the \textbf{main factor between the difference is the initialization}, so even if we get analytical gradient a bad initialization will stuck it between a local minima, L=1 didnt produce as noisy gradient as we would expect because of the batch avaraging happening for all the 128 points inside the batch due to which the noise in gradient is not that much and given the ease in computation is prefered then L=10,L=100
+
+\subsubsection*{(3) Analysis}
+
+\paragraph{Why high variance is harmful early in training.}
+During the first few epochs the encoder parameters are far from optimal.
+A high-variance gradient estimate for the KL term can push $\mu$ and
+$\log\sigma^2$ in the wrong direction, because the encoder and decoder are
+jointly optimised, a poor update to the KL gradient also corrupts the
+reconstruction gradient on the same step. This can cause the model to converge to a worse local optimum. In contrast, low-variance (zero-variance) gradients from the closed-form KL give
+the optimiser a consistent signal from the very first update.
+
+\paragraph{Why the closed form is preferred even for large $L$.}
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Zero variance}: the closed-form KL is an \emph{exact}
+        computation, not an estimate.  Its gradient has zero variance, giving
+        the most reliable signal regardless of batch size.
+  \item \textbf{Computational cost}: drawing $L$ samples and evaluating
+        \texttt{log\_prob} costs $O(L)$ forward passes through the latent
+        layer, with corresponding backward computation.  The closed-form
+        evaluation is $O(1)$ in $L$.
+  \end{enumerate}
+\newpage
+% ═══════════════════════════════════════════════════════════════════════════════
+\section{Part 3 — $\beta$-VAE and Posterior Collapse}
+% ═══════════════════════════════════════════════════════════════════════════════
+
+\subsection{Q3.1 — Training (5 pts)}
+Three models are trained with $\beta\in\{0.1,\,1.0,\,10.0\}$ using the same
+architecture and the closed-form loss.  The training loop is called with the
+\texttt{beta} argument passed directly to the ELBO, the plots of reconstruction loss and KL loss are :
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\textwidth]{1_vae_losses_Q2_4.png}
+    \label{fig:my_label}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\textwidth]{2_vae_losses_Q3_1.png}
+    \label{fig:my_label}
+\end{figure}
+\noindent\textbf{Expected trends:}
+\begin{itemize}[leftmargin=1.5em]
+  \item $\beta=0.1$: KL regularisation is lightly penalised, the model
+        achieves the \textit{lowest reconstruction loss} but learns the least
+        structured latent space.
+  \item $\beta=1.0$: the standard VAE, balanced trade-off.
+  \item $\beta=10.0$: KL is heavily penalised, reconstruction loss is high
+        because the encoder is forced close to the prior, reducing the
+        information passed to the decoder.
+\end{itemize}
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Q3.2 — Posterior Collapse Analysis (15 pts)}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{Varience_Z_vae_losses_Q3_2.png}
+    \label{fig:my_label}
+\end{figure}
+For each model we compute
+\[
+  v_j = \operatorname{Var}_{x\sim p_\text{test}}\!\bigl[\mu_j(x)\bigr],
+  \quad j = 1,\ldots,N.
+\]
+A dimension is considered \emph{collapsed} if $v_j$ is very small
+(the encoder mean does not move as the input changes, the encoder simply
+outputs the prior mean for that dimension).
+
+\subsubsection*{(3) Explanation of Posterior Collapse under Large $\beta$}
+
+\paragraph{What is observed.}  Under $\beta=10.0$, most latent dimensions
+have near-zero per-dimension variance: the encoder maps all inputs to
+approximately $\mathcal{N}(0,I)$ for those dimensions.  Under $\beta=0.1$
+almost all dimensions are active.
+
+\paragraph{Why large $\beta$ causes collapse.}  The beta-accomodated ELBO can be written as:
+\[
+  \mathcal{L}_\beta
+  = \underbrace{-\mathbb{E}_q[\log p_\theta(x|z)]}_{\text{recon}}
+  + \beta\,\underbrace{D_{\mathrm{KL}}(q_\phi\|p)}_{\geq\,0}.
+\]
+When $\beta \gg 1$, the KL term dominates the gradient.  The global minimum
+of $\beta\,D_{\mathrm{KL}}$ alone becomes very close to $q_\phi(z|x)=p(z)$ for every $x$
+(KL = 0). For a
+given dimension, the marginal gain in reconstruction from keeping that
+dimension active must exceed $\beta$ times the KL cost, for most dimensions
+it does not, so the encoder discards them.
+
+\paragraph{Consequence for the decoder.} A collapsed dimension $j$ carries
+zero mutual information between $x$ and $z_j$, because every input is mapped to same latent variable distribution. From the decoder's
+perspective, $z_j\sim\mathcal{N}(0,1)$ is uninformative pure noise.  Any variation in the input that could have
+been encoded in $z_j$ is irretrievably lost, leading to worse
+reconstruction quality.
+
+% ═══════════════════════════════════════════════════════════════════════════════
+\section{Part 4 — Geometry of the Latent Space}
+% ═══════════════════════════════════════════════════════════════════════════════
+
+\subsection{Q4.1 — Linear Interpolation (15 pts)}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\textwidth]{GEO_STR_vae_losses_Q4_1.png}
+    \label{fig:my_label}
+\end{figure}
+\vspace{-7mm}
+The decoded sequence shows a \textbf{gradual, semantically coherent
+transition}: at $t=0$ the image clearly resembles a ``2'', as $t$ increases
+the strokes smoothly morph, passing through ambiguous intermediate digits,
+and at $t=1$ the output resembles a ``7''. Intermediate images look like
+plausible hand-written digit hybrids — the loop of the ``2'' gradually opens
+and the stem of the ``7'' solidifies — with no abrupt discontinuities.
+
+\subsubsection*{Role of KL regularisation}
+
+A standard Autoencoder (AE) minimises only the reconstruction loss.  With no
+constraint on the latent space, the encoder is free to map each training
+example to an arbitrary point in $\mathbb{R}^d$, in practice encoder collapse
+clusters to isolated, disconnected blobs as it consider each point as a cluster.  A linear interpolation between two
+such blobs traverses regions of the latent space that were never seen during
+training, so the decoder produces garbage for intermediate $z_t$ leading to discontinuity in the transition.
+
+\subsection{Q4.2 — 2-D Latent Space Visualization (Bonus, 10 pts)}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{GEO_VISUAL2_vae_losses_Q4_2.png}
+    \label{fig:my_label}
+\end{figure}
+
+
+VAE with $z\_\mathrm{dim}=2$ is retrained on MNIST.  The encoder means of
+the full test set are scattered in 2-D and coloured by digit class.
+
+\subsubsection*{Structure}
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Separated clusters}: distinct digit classes occupy different
+        regions of the 2-D plane, confirming the model has learned
+        class-discriminative representations.
+  \item \textbf{Visually similar digits cluster nearby}: ``4'' and ``9''
+        typically appear close, as do ``3'', ``5'', and ``8'', ``1'' and
+        ``7'' are near each other. This reflects structural similarity in
+        stroke patterns.
+  \item \textbf{Smooth manifold}: because the KL prior forces a roughly
+        Gaussian aggregate posterior, the digit clusters form a continuous,
+        unimodal distribution rather than isolated islands.
+\end{itemize}
+
+% ═══════════════════════════════════════════════════════════════════════════════
+\section*{References}
+% ═══════════════════════════════════════════════════════════════════════════════
+\begin{enumerate}[leftmargin=1.5em, label={[\arabic*]}]
+  \item Kingma, D.P.\ \& Welling, M.\ (2013).
+        \textit{Auto-Encoding Variational Bayes.}
+        ICLR 2014. arXiv:1312.6114.
+  \item Higgins, I.\ et al.\ (2017).
+        \textit{$\beta$-VAE: Learning Basic Visual Concepts with a Constrained
+        Variational Framework.} ICLR 2017.
+  \item Lucas, J.\ et al.\ (2019).
+        \textit{Don't Blame the ELBO! A Linear VAE Perspective on Posterior
+        Collapse.} NeurIPS 2019.
+\end{enumerate}
+
+\end{document}
